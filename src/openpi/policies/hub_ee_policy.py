@@ -87,6 +87,8 @@ class HubEEInputs(transforms.DataTransformFn):
         }
         if "actions" in data:
             inputs["actions"] = np.asarray(data["actions"], dtype=np.float64)
+        if "actions_is_pad" in data:  # (H,) True where the chunk runs past the episode end
+            inputs["actions_is_pad"] = np.asarray(data["actions_is_pad"], dtype=bool)
         if "prompt" in data:
             inputs["prompt"] = data["prompt"]
         return inputs
