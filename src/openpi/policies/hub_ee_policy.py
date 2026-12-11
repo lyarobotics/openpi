@@ -56,6 +56,9 @@ class HubEEInputs(transforms.DataTransformFn):
     # that brings another number of rows is refused: a missing row cannot be
     # told apart from a hand that jumped.
     state_history_extra: int = 0
+    # How those further past states are written: "pose" or "deviation" (see
+    # transforms_se3.rel_history_state).
+    state_history_extra_as: str = "pose"
 
     def __call__(self, data: dict) -> dict:
         state = np.asarray(data["state"], dtype=np.float64)
@@ -72,7 +75,9 @@ class HubEEInputs(transforms.DataTransformFn):
                     f"this policy's state carries {want} past states; got "
                     f"{0 if pasts is None else len(pasts)} (rows of state_history, nearest first)"
                 )
-            state = transforms_se3.rel_history_state(state, pasts[0], self.layout, more_past=list(pasts[1:]))
+            state = transforms_se3.rel_history_state(
+                state, pasts[0], self.layout, more_past=list(pasts[1:]), more_past_as=self.state_history_extra_as
+            )
         elif self.state_mode == "rel_ee_history":
             past = state if pasts is None else pasts[0]  # no history: identity motion — degrade, never crash
             state = transforms_se3.rel_history_state(state, past, self.layout)

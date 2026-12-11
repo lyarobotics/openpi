@@ -173,6 +173,7 @@ def rel_history_state(
     state_past: np.ndarray,
     layout: Sequence[dict[str, Any]],
     more_past: Sequence[np.ndarray] = (),
+    more_past_as: str = "pose",
 ) -> np.ndarray:
     """UMI-correct model state (frame-invariant; mirror of vlaforge.staterep
     rel_ee_history — parity-tested): the pose SLOTS carry the PAST pose in the
@@ -184,8 +185,17 @@ def rel_history_state(
     `more_past` are native states further back than `state_past`. One past
     state tells the model the hand's velocity; a second one tells it how the
     velocity is changing. Each appends, after everything above, every arm's
-    pose at that time in the CURRENT frame (9 numbers per arm, arms in layout
-    order) and then every arm's gripper width at that time."""
+    pose at that time (9 numbers per arm, arms in layout order) and then every
+    arm's gripper width at that time. `more_past_as` says in which frame the
+    pose is written: "pose" = the CURRENT frame; "deviation" = the frame the
+    hand would have been in had it repeated the last step, T_past_rel^-2 @
+    T_further_rel, which is the identity while the velocity is constant. The
+    model then reads the change of velocity as numbers of its own instead of
+    as the difference of two (the state reaches pi0.5 as discrete levels).
+    "deviation" is meant for a further state twice as far back as
+    `state_past`."""
+    if more_past_as not in ("pose", "deviation"):
+        raise ValueError(f"more_past_as {more_past_as!r}: 'pose' or 'deviation'")
     state = np.asarray(state, dtype=np.float64)
     past = np.asarray(state_past, dtype=np.float64)
     with_ig = append_inter_gripper_pose(state, layout)
@@ -205,7 +215,11 @@ def rel_history_state(
         for entry in layout:
             if entry["kind"] == "pose6d":
                 T_cur = pose9_to_mat(_group_pose9(state, entry))
-                poses.append(mat_to_pose9(se3_inv(T_cur) @ pose9_to_mat(_group_pose9(further, entry))))
+                seen = se3_inv(T_cur) @ pose9_to_mat(_group_pose9(further, entry))
+                if more_past_as == "deviation":
+                    last = se3_inv(T_cur) @ pose9_to_mat(_group_pose9(past, entry))
+                    seen = se3_inv(last @ last) @ seen
+                poses.append(mat_to_pose9(seen))
             elif entry["kind"] == "scalar_abs":
                 widths.append(further[..., entry["idx"] : entry["idx"] + 1])
         blocks += [*poses, *widths]

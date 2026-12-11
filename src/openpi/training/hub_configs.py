@@ -50,6 +50,12 @@ def get_hub_configs():
         # gripper width). pi0.5 spells every number of the state out as text
         # (about 4 tokens each), so 51 numbers need max_token_len of about 232.
         state_history_extra: tuple[int, ...] = ()
+        # "pose": a further past frame is written as the pose at that time in
+        # the current frame. "deviation": as the pose at that time seen from
+        # where the hand would have been had it repeated the last step
+        # (identity at constant velocity); for state_history_extra =
+        # (2 * state_history_stride,).
+        state_history_extra_as: str = "pose"
         # A chunk that starts less than one horizon before the end of an
         # episode is filled up by repeating the last recorded action. True
         # carries the loader's `action_is_pad` flags to the loss, which then
@@ -76,6 +82,7 @@ def get_hub_configs():
                         action_dim=model_config.action_dim, model_type=model_config.model_type,
                         state_mode=self.state_mode,
                         state_history_extra=len(self.state_history_extra),
+                        state_history_extra_as=self.state_history_extra_as,
                     )
                 ],
                 outputs=[hub_ee_policy.HubEEOutputs()],
@@ -100,6 +107,12 @@ def get_hub_configs():
             # +20 for every further past frame.
             if self.state_history_extra and self.state_mode != "rel_ee_history":
                 raise ValueError("state_history_extra needs state_mode='rel_ee_history'")
+            if self.state_history_extra_as == "deviation" and self.state_history_extra != (
+                2 * self.state_history_stride,
+            ):
+                raise ValueError(
+                    "state_history_extra_as='deviation' needs state_history_extra == (2 * state_history_stride,)"
+                )
             expected = 31 + 20 * len(self.state_history_extra) if self.state_mode == "rel_ee_history" else 29
             if base.norm_stats is not None and "state" in base.norm_stats:
                 got = base.norm_stats["state"].mean.shape[-1]
