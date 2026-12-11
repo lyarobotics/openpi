@@ -542,4 +542,9 @@ class DataLoaderImpl(DataLoader):
 
     def __iter__(self):
         for batch in self._data_loader:
-            yield _model.Observation.from_dict(batch), batch["actions"]
+            if "actions_is_pad" in batch:
+                # Only present when the data config asks for it: (batch, horizon) flags of
+                # the action steps that lie past the end of their episode.
+                yield _model.Observation.from_dict(batch), batch["actions"], batch["actions_is_pad"]
+            else:
+                yield _model.Observation.from_dict(batch), batch["actions"]

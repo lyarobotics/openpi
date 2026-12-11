@@ -138,24 +138,29 @@ def train_step(
     config: _config.TrainConfig,
     rng: at.KeyArrayLike,
     state: training_utils.TrainState,
-    batch: tuple[_model.Observation, _model.Actions],
+    batch: tuple,  # (observation, actions) or (observation, actions, actions_is_pad)
 ) -> tuple[training_utils.TrainState, dict[str, at.Array]]:
     model = nnx.merge(state.model_def, state.params)
     model.train()
 
-    @at.typecheck
-    def loss_fn(
-        model: _model.BaseModel, rng: at.KeyArrayLike, observation: _model.Observation, actions: _model.Actions
-    ):
-        chunked_loss = model.compute_loss(rng, observation, actions, train=True)
-        return jnp.mean(chunked_loss)
+    def loss_fn(model: _model.BaseModel, rng, observation: _model.Observation, actions, actions_is_pad):
+        chunked_loss = model.compute_loss(rng, observation, actions, train=True)  # (batch, horizon)
+        if actions_is_pad is None:
+            return jnp.mean(chunked_loss)
+        # Steps past the end of an episode repeat its last action; they are not demonstrations and add
+        # nothing here. The divisor stays the full count, so every real step keeps the weight it has
+        # without the mask.
+        return jnp.sum(jnp.where(actions_is_pad, 0.0, chunked_loss)) / chunked_loss.size
 
     train_rng = jax.random.fold_in(rng, state.step)
-    observation, actions = batch
+    observation, actions, *rest = batch
+    actions_is_pad = rest[0] if rest else None
 
     # Filter out frozen params.
     diff_state = nnx.DiffState(0, config.trainable_filter)
-    loss, grads = nnx.value_and_grad(loss_fn, argnums=diff_state)(model, train_rng, observation, actions)
+    loss, grads = nnx.value_and_grad(loss_fn, argnums=diff_state)(
+        model, train_rng, observation, actions, actions_is_pad
+    )
 
     params = state.params.filter(config.trainable_filter)
     updates, new_opt_state = state.tx.update(grads, state.opt_state, params)

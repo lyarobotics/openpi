@@ -43,22 +43,25 @@ def get_hub_configs():
         # profile's repspec.state.mode.
         state_mode: str = "ee_pose_gripper"
         state_history_stride: int = 5  # frames; ~167 ms at 30 fps (UMI ~150 ms)
+        # A chunk that starts less than one horizon before the end of an
+        # episode is filled up by repeating the last recorded action. True
+        # carries the loader's `action_is_pad` flags to the loss, which then
+        # leaves those steps out. False trains them as real targets (upstream
+        # openpi behaviour).
+        mask_padded_actions: bool = False
 
         @override
         def create(self, assets_dirs, model_config: _model.BaseModelConfig) -> DataConfig:
-            repack_transform = _transforms.Group(
-                inputs=[
-                    _transforms.RepackTransform(
-                        {
-                            "observation/left_wrist_image": "observation.images.left_head",
-                            "observation/right_wrist_image": "observation.images.right_head",
-                            "state": "observation.state",
-                            "actions": "action",
-                            "prompt": "prompt",
-                        }
-                    )
-                ]
-            )
+            repack = {
+                "observation/left_wrist_image": "observation.images.left_head",
+                "observation/right_wrist_image": "observation.images.right_head",
+                "state": "observation.state",
+                "actions": "action",
+                "prompt": "prompt",
+            }
+            if self.mask_padded_actions:
+                repack["actions_is_pad"] = "action_is_pad"
+            repack_transform = _transforms.Group(inputs=[_transforms.RepackTransform(repack)])
 
             data_transforms = _transforms.Group(
                 inputs=[
