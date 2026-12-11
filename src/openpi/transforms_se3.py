@@ -169,14 +169,23 @@ class RigidBodyAbsoluteActions:
 
 
 def rel_history_state(
-    state: np.ndarray, state_past: np.ndarray, layout: Sequence[dict[str, Any]]
+    state: np.ndarray,
+    state_past: np.ndarray,
+    layout: Sequence[dict[str, Any]],
+    more_past: Sequence[np.ndarray] = (),
 ) -> np.ndarray:
     """UMI-correct model state (frame-invariant; mirror of vlaforge.staterep
     rel_ee_history — parity-tested): the pose SLOTS carry the PAST pose in the
     CURRENT frame, T_t^-1 T_past (latest = identity), gripper slots keep the
     current width; inter-gripper (from current absolutes) appends; then each
     arm's PAST gripper width. Observations must never contain absolute pose —
-    the UMI/SLAM map frame is arbitrary per session."""
+    the UMI/SLAM map frame is arbitrary per session.
+
+    `more_past` are native states further back than `state_past`. One past
+    state tells the model the hand's velocity; a second one tells it how the
+    velocity is changing. Each appends, after everything above, every arm's
+    pose at that time in the CURRENT frame (9 numbers per arm, arms in layout
+    order) and then every arm's gripper width at that time."""
     state = np.asarray(state, dtype=np.float64)
     past = np.asarray(state_past, dtype=np.float64)
     with_ig = append_inter_gripper_pose(state, layout)
@@ -189,7 +198,18 @@ def rel_history_state(
             _write_pose9(out, entry, mat_to_pose9(se3_inv(T_cur) @ T_past))
         elif entry["kind"] == "scalar_abs":
             past_widths.append(past[..., entry["idx"] : entry["idx"] + 1])
-    return np.concatenate([out, *past_widths], axis=-1)
+    blocks = [out, *past_widths]
+    for further in more_past:
+        further = np.asarray(further, dtype=np.float64)
+        poses, widths = [], []
+        for entry in layout:
+            if entry["kind"] == "pose6d":
+                T_cur = pose9_to_mat(_group_pose9(state, entry))
+                poses.append(mat_to_pose9(se3_inv(T_cur) @ pose9_to_mat(_group_pose9(further, entry))))
+            elif entry["kind"] == "scalar_abs":
+                widths.append(further[..., entry["idx"] : entry["idx"] + 1])
+        blocks += [*poses, *widths]
+    return np.concatenate(blocks, axis=-1)
 
 
 def append_inter_gripper_pose(state: np.ndarray, layout: Sequence[dict[str, Any]]) -> np.ndarray:

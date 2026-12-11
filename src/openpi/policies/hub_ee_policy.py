@@ -49,19 +49,32 @@ class HubEEInputs(transforms.DataTransformFn):
     # time delivers the current state + obs["state_history"] on the wire
     # (missing history degrades to identity motion).
     state_mode: str = "ee_pose_gripper"
+    # How many past states the model state carries beyond the first one (the
+    # data config's state_history_extra). Train time they are further rows of
+    # the stacked state, [past, further past ..., current]; serve time they are
+    # further rows of obs["state_history"], [past, further past ...]. A request
+    # that brings another number of rows is refused: a missing row cannot be
+    # told apart from a hand that jumped.
+    state_history_extra: int = 0
 
     def __call__(self, data: dict) -> dict:
         state = np.asarray(data["state"], dtype=np.float64)
-        past = None
-        if state.ndim == 2:  # stacked [past, current] (training loader)
-            past, state = state[0], state[-1]
+        pasts = None
+        if state.ndim == 2:  # stacked [past, (further past ...), current] (training loader)
+            pasts, state = state[:-1], state[-1]
         elif "state_history" in data and data["state_history"] is not None:
-            hist = np.asarray(data["state_history"], dtype=np.float64)
-            past = np.atleast_2d(hist)[0]
+            pasts = np.atleast_2d(np.asarray(data["state_history"], dtype=np.float64))
         anchor = state.copy()
-        if self.state_mode == "rel_ee_history":
-            if past is None:
-                past = state  # identity motion — degrade, never crash
+        if self.state_mode == "rel_ee_history" and self.state_history_extra:
+            want = 1 + self.state_history_extra
+            if pasts is None or len(pasts) != want:
+                raise ValueError(
+                    f"this policy's state carries {want} past states; got "
+                    f"{0 if pasts is None else len(pasts)} (rows of state_history, nearest first)"
+                )
+            state = transforms_se3.rel_history_state(state, pasts[0], self.layout, more_past=list(pasts[1:]))
+        elif self.state_mode == "rel_ee_history":
+            past = state if pasts is None else pasts[0]  # no history: identity motion — degrade, never crash
             state = transforms_se3.rel_history_state(state, past, self.layout)
         elif self.add_inter_gripper_pose:
             state = transforms_se3.append_inter_gripper_pose(state, self.layout)

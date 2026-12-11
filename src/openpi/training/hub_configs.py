@@ -43,6 +43,13 @@ def get_hub_configs():
         # profile's repspec.state.mode.
         state_mode: str = "ee_pose_gripper"
         state_history_stride: int = 5  # frames; ~167 ms at 30 fps (UMI ~150 ms)
+        # Further past frames in the state, in frames back, e.g. (2,) next to
+        # state_history_stride=1: the pose 1 frame back gives the velocity, the
+        # pose 2 frames back how it is changing. Each adds 20 numbers to the
+        # 31 (9 per arm for the pose in the current frame, 1 per arm for the
+        # gripper width). pi0.5 spells every number of the state out as text
+        # (about 4 tokens each), so 51 numbers need max_token_len of about 232.
+        state_history_extra: tuple[int, ...] = ()
         # A chunk that starts less than one horizon before the end of an
         # episode is filled up by repeating the last recorded action. True
         # carries the loader's `action_is_pad` flags to the loss, which then
@@ -68,6 +75,7 @@ def get_hub_configs():
                     hub_ee_policy.HubEEInputs(
                         action_dim=model_config.action_dim, model_type=model_config.model_type,
                         state_mode=self.state_mode,
+                        state_history_extra=len(self.state_history_extra),
                     )
                 ],
                 outputs=[hub_ee_policy.HubEEOutputs()],
@@ -88,8 +96,11 @@ def get_hub_configs():
             # the other state_mode (pre-flip checkpoint served under the rel
             # config, or stale assets) would otherwise surface as a cryptic
             # broadcast error deep in Normalize. Bimanual 20-dim native state:
-            # 29 = 20 + 9 inter-gripper; 31 = rel history layout (+2 past widths).
-            expected = 31 if self.state_mode == "rel_ee_history" else 29
+            # 29 = 20 + 9 inter-gripper; 31 = rel history layout (+2 past widths);
+            # +20 for every further past frame.
+            if self.state_history_extra and self.state_mode != "rel_ee_history":
+                raise ValueError("state_history_extra needs state_mode='rel_ee_history'")
+            expected = 31 + 20 * len(self.state_history_extra) if self.state_mode == "rel_ee_history" else 29
             if base.norm_stats is not None and "state" in base.norm_stats:
                 got = base.norm_stats["state"].mean.shape[-1]
                 if got != expected:
@@ -107,8 +118,9 @@ def get_hub_configs():
                 data_transforms=data_transforms,
                 model_transforms=model_transforms,
                 action_sequence_keys=("action",),
+                # rows of the stacked state: nearest past, further past ..., current
                 state_history_frames=(
-                    (-self.state_history_stride, 0)
+                    (-self.state_history_stride, *(-s for s in self.state_history_extra), 0)
                     if self.state_mode == "rel_ee_history" else None
                 ),
             )
